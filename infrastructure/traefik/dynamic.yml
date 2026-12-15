@@ -1,0 +1,19 @@
+http:
+  middlewares:
+    labbox-sec-headers:
+      headers:
+        frameDeny: false
+        customFrameOptionsValue: "SAMEORIGIN"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+
+    labbox-session-auth:
+      forwardAuth:
+        address: "http://backend:5000/api/traefik/verify-session"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - "X-LabBox-Session"
+

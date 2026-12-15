@@ -1,0 +1,45 @@
+{
+  "title": "LabBox Container & Infrastructure Telemetry",
+  "uid": "labbox-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Lab Container CPU Usage (%)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "rate(container_cpu_usage_seconds_total{container_label_labbox_managed=\"true\"}[2m]) * 100",
+          "legendFormat": "{{container_label_labbox_session_slug}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Lab Container Memory Working Set (MB)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "container_memory_working_set_bytes{container_label_labbox_managed=\"true\"} / 1024 / 1024",
+          "legendFormat": "{{container_label_labbox_session_slug}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Running Lab Containers",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "count(container_last_seen{container_label_labbox_managed=\"true\"})"
+        }
+      ]
+    }
+  ]
+}
+

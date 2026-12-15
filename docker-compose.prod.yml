@@ -1,0 +1,52 @@
+# Production overlay for Microsoft Azure Ubuntu 24.04 VM with Let's Encrypt HTTPS
+services:
+  traefik:
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=labbox_labs_net"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--api.dashboard=false"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infrastructure/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+      - labbox_letsencrypt:/letsencrypt
+
+  backend:
+    environment:
+      FLASK_ENV: production
+      LAB_URL_SCHEME: https
+      LAB_BASE_DOMAIN: ${LAB_BASE_DOMAIN}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=labbox_proxy_net"
+      - "traefik.http.routers.labbox-api.rule=Host(`${LABBOX_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.labbox-api.entrypoints=websecure"
+      - "traefik.http.routers.labbox-api.tls=true"
+      - "traefik.http.routers.labbox-api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.labbox-api.loadbalancer.server.port=5000"
+
+  frontend:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=labbox_proxy_net"
+      - "traefik.http.routers.labbox-web.rule=Host(`${LABBOX_DOMAIN}`)"
+      - "traefik.http.routers.labbox-web.priority=1"
+      - "traefik.http.routers.labbox-web.entrypoints=websecure"
+      - "traefik.http.routers.labbox-web.tls=true"
+      - "traefik.http.routers.labbox-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.labbox-web.loadbalancer.server.port=80"
+
+volumes:
+  labbox_letsencrypt:
+

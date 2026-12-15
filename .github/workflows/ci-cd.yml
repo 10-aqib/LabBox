@@ -1,0 +1,72 @@
+name: LabBox CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          pip install -r requirements.txt
+      - name: Run pytest suite
+        run: |
+          cd backend
+          pytest -v --cov=app --cov-report=term-missing
+      - name: Run Bandit static security scan
+        run: |
+          cd backend
+          bandit -r app -ll
+
+  frontend-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install and test frontend
+        run: |
+          cd frontend
+          npm ci
+          npm test
+          npm run build
+
+  build-and-push-images:
+    needs: [backend-test, frontend-test]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push LabBox platform images
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          docker build -t ghcr.io/${OWNER_LOWER}/labbox-backend:latest ./backend
+          docker build -t ghcr.io/${OWNER_LOWER}/labbox-frontend:latest ./frontend
+          docker build -t ghcr.io/${OWNER_LOWER}/labbox-python-lab:3.12 ./infrastructure/lab-images/python
+          docker build -t ghcr.io/${OWNER_LOWER}/labbox-cpp-lab:latest ./infrastructure/lab-images/cpp
+          docker build -t ghcr.io/${OWNER_LOWER}/labbox-mysql-lab:8.0 ./infrastructure/lab-images/mysql
+          docker push ghcr.io/${OWNER_LOWER}/labbox-backend:latest
+          docker push ghcr.io/${OWNER_LOWER}/labbox-frontend:latest
+          docker push ghcr.io/${OWNER_LOWER}/labbox-python-lab:3.12
+          docker push ghcr.io/${OWNER_LOWER}/labbox-cpp-lab:latest
+          docker push ghcr.io/${OWNER_LOWER}/labbox-mysql-lab:8.0
+

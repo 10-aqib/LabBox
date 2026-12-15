@@ -1,0 +1,166 @@
+services:
+  traefik:
+    image: traefik:v3.6
+    container_name: labbox-traefik
+    restart: unless-stopped
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=labbox_labs_net"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--entrypoints.web.address=:80"
+      - "--api.dashboard=false"
+      - "--ping=true"
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infrastructure/traefik/dynamic.yml:/etc/traefik/dynamic/dynamic.yml:ro
+    networks:
+      - labbox_proxy_net
+      - labbox_labs_net
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: labbox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-labbox}
+      POSTGRES_USER: ${POSTGRES_USER:-labbox_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-labbox_dev_password}
+    volumes:
+      - labbox_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-labbox_app} -d ${POSTGRES_DB:-labbox}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - labbox_internal_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: labbox-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FLASK_ENV: ${FLASK_ENV:-production}
+      LABBOX_AUTO_CREATE_TABLES: "false"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-labbox_app}:${POSTGRES_PASSWORD:-labbox_dev_password}@postgres:5432/${POSTGRES_DB:-labbox}
+      PROMETHEUS_URL: http://prometheus:9090
+      CADVISOR_URL: http://cadvisor:8080
+      LAB_NETWORK_NAME: labbox_labs_net
+      BACKUP_STAGING_VOLUME_NAME: labbox_backup_staging
+    volumes:
+      # Only the trusted backend control plane accesses the Docker socket; student containers NEVER mount it.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - labbox_backup_staging:/var/backups/labbox
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=labbox_proxy_net"
+      - "traefik.http.routers.labbox-api.rule=PathPrefix(`/api`)"
+      - "traefik.http.routers.labbox-api.entrypoints=web"
+      - "traefik.http.services.labbox-api.loadbalancer.server.port=5000"
+    networks:
+      - labbox_internal_net
+      - labbox_proxy_net
+      - labbox_monitoring_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: labbox-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=labbox_proxy_net"
+      - "traefik.http.routers.labbox-web.rule=PathPrefix(`/`)"
+      - "traefik.http.routers.labbox-web.priority=1"
+      - "traefik.http.routers.labbox-web.entrypoints=web"
+      - "traefik.http.services.labbox-web.loadbalancer.server.port=80"
+    networks:
+      - labbox_proxy_net
+      - labbox_internal_net
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.51.0
+    container_name: labbox-cadvisor
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - labbox_monitoring_net
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: labbox-prometheus
+    restart: unless-stopped
+    depends_on:
+      - cadvisor
+    volumes:
+      - ./infrastructure/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - labbox_prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    networks:
+      - labbox_monitoring_net
+      - labbox_internal_net
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: labbox-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3001:3000"
+    volumes:
+      - labbox_grafana_data:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - labbox_monitoring_net
+
+networks:
+  labbox_internal_net:
+    name: labbox_internal_net
+    driver: bridge
+  labbox_proxy_net:
+    name: labbox_proxy_net
+    driver: bridge
+  labbox_monitoring_net:
+    name: labbox_monitoring_net
+    driver: bridge
+  labbox_labs_net:
+    name: labbox_labs_net
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+
+volumes:
+  labbox_postgres_data:
+  labbox_prometheus_data:
+  labbox_grafana_data:
+  labbox_backup_staging:
+    name: labbox_backup_staging
+
